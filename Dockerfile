@@ -18,7 +18,7 @@ RUN pip install tavily-python==0.5.0 pytz==2024.2 beautifulsoup4==4.12.3
 RUN pip install plotly_express==0.4.1 matplotlib==3.10.0 pytrials
 RUN pip install PyPDF2==3.0.1 requests uv kaleido diagrams arxiv graphviz sarif-om==1.0.4
 RUN pip install "rich>=14.0.0"
-RUN pip install "strands-agents[openai,otel] @ git+https://github.com/strands-agents/sdk-python.git@main#subdirectory=strands-py" "strands-agents-tools>=0.8.1"
+RUN pip install "strands-agents[openai,otel]>=1.68.0" "strands-agents-tools>=0.8.1,<0.9.0"
 
 RUN mkdir -p /root/.streamlit
 COPY config.toml /root/.streamlit/
