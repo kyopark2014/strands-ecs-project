@@ -24,7 +24,7 @@ import urllib.error
 project_name = "strands-ecs" # at least 3 characters
 region = "us-west-2"
 AGENTCORE_GATEWAY_REGION = "us-west-2"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "gateway-websearch"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 AGENTCORE_WEBSEARCH_TARGET_NAME = "websearch"
 git_name = "strands-ecs-project"
 
@@ -45,8 +45,10 @@ BEDROCK_NON_FILTERABLE_METADATA_KEYS = [
     "AMAZON_BEDROCK_METADATA",
 ]
 
-# S3 Files (ECS session storage at /mnt/workspace)
-S3_FILES_SESSION_PREFIX = "agentcore-sessions/"
+# S3 Files mounts the storage bucket root at /mnt/workspace.
+# Empty prefix = entire bucket. Do not pass "/".
+LEGACY_S3_FILES_SESSION_PREFIX = "agentcore-sessions/"
+S3_FILES_SESSION_PREFIX = ""
 SESSION_STORAGE_MOUNT_PATH = "/mnt/workspace"
 S3_FILES_VOLUME_NAME = "session-storage"
 
@@ -3227,7 +3229,7 @@ def _ensure_websearch_gateway_target(gateway_id: str) -> str:
 
 
 def get_or_create_agentcore_websearch_gateway(gateway_service_role_arn: str) -> Dict[str, str]:
-    """Create gateway-websearch with the managed web-search connector in us-west-2."""
+    """Create managed-agent gateway with the managed web-search connector in us-west-2."""
     logger.info("[2/10] Creating AgentCore Web Search gateway")
 
     gateway_id = None
@@ -4090,15 +4092,18 @@ def _get_or_create_s3files_sync_role(s3_bucket_arn: str) -> str:
 
 
 def _find_s3files_file_system_for_bucket(s3_bucket_arn: str) -> Optional[Dict[str, str]]:
-    """Return an existing S3 Files file system for the bucket, if any."""
+    """Return the bucket-root S3 Files file system, if one exists."""
     paginator = s3files_client.get_paginator("list_file_systems")
     for page in paginator.paginate():
         for item in page.get("fileSystems", []):
-            if item.get("bucket") == s3_bucket_arn:
-                return {
-                    "file_system_id": item.get("fileSystemId", ""),
-                    "file_system_arn": item.get("fileSystemArn", ""),
-                }
+            if item.get("bucket") != s3_bucket_arn:
+                continue
+            if (item.get("prefix") or "").strip().strip("/"):
+                continue
+            return {
+                "file_system_id": item.get("fileSystemId", ""),
+                "file_system_arn": item.get("fileSystemArn", ""),
+            }
     return None
 
 
@@ -4118,7 +4123,7 @@ def _ensure_s3_bucket_versioning_enabled(s3_bucket_name: str) -> None:
 
 
 def _get_or_create_s3files_file_system(s3_bucket_arn: str, role_arn: str) -> Dict[str, str]:
-    """Create or reuse an S3 Files file system scoped to the session prefix."""
+    """Create or reuse an S3 Files file system for the bucket root."""
     existing = _find_s3files_file_system_for_bucket(s3_bucket_arn)
     if existing and existing.get("file_system_id"):
         logger.info(f"  Reusing S3 Files file system: {existing['file_system_id']}")
@@ -4127,15 +4132,20 @@ def _get_or_create_s3files_file_system(s3_bucket_arn: str, role_arn: str) -> Dic
     bucket_name = s3_bucket_arn.removeprefix("arn:aws:s3:::")
     _ensure_s3_bucket_versioning_enabled(bucket_name)
 
-    response = s3files_client.create_file_system(
-        bucket=s3_bucket_arn,
-        prefix=S3_FILES_SESSION_PREFIX,
-        roleArn=role_arn,
-        acceptBucketWarning=True,
-        tags=[{"key": "Name", "value": f"s3files-for-{project_name}"}],
-    )
+    create_kwargs: Dict[str, object] = {
+        "bucket": s3_bucket_arn,
+        "roleArn": role_arn,
+        "acceptBucketWarning": True,
+        "tags": [{"key": "Name", "value": f"s3files-for-{project_name}"}],
+    }
+    if S3_FILES_SESSION_PREFIX:
+        create_kwargs["prefix"] = S3_FILES_SESSION_PREFIX
+    response = s3files_client.create_file_system(**create_kwargs)
     file_system_id = response["fileSystemId"]
-    logger.info(f"  Created S3 Files file system: {file_system_id}")
+    logger.info(
+        f"  Created S3 Files file system: {file_system_id} "
+        f"(prefix={S3_FILES_SESSION_PREFIX or '/'})"
+    )
     _wait_for_s3files_status(
         s3files_client.get_file_system,
         "fileSystemId",
@@ -4361,6 +4371,38 @@ def attach_ecs_task_s3files_policy(
     )
 
 
+def _relocate_legacy_session_prefix(bucket: str) -> None:
+    """Copy agentcore-sessions/{path} to {path} when the destination is missing."""
+    src_prefix = LEGACY_S3_FILES_SESSION_PREFIX
+    copied = 0
+    try:
+        paginator = s3_client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=bucket, Prefix=src_prefix):
+            for obj in page.get("Contents") or []:
+                src_key = obj.get("Key") or ""
+                if not src_key.startswith(src_prefix) or src_key.endswith("/"):
+                    continue
+                dst_key = src_key[len(src_prefix) :]
+                if not dst_key:
+                    continue
+                try:
+                    s3_client.head_object(Bucket=bucket, Key=dst_key)
+                    continue
+                except ClientError:
+                    pass
+                s3_client.copy_object(
+                    Bucket=bucket,
+                    Key=dst_key,
+                    CopySource={"Bucket": bucket, "Key": src_key},
+                )
+                copied += 1
+    except ClientError as e:
+        logger.warning(f"  legacy session prefix copy skipped: {e}")
+        return
+    if copied:
+        logger.info(f"  Copied {copied} object(s) from {src_prefix} to bucket root")
+
+
 def create_s3_files_session_storage(
     vpc_info: Dict[str, str],
     s3_bucket_name: str,
@@ -4379,6 +4421,7 @@ def create_s3_files_session_storage(
     s3_bucket_arn = f"arn:aws:s3:::{s3_bucket_name}"
     sync_role_arn = _get_or_create_s3files_sync_role(s3_bucket_arn)
     file_system = _get_or_create_s3files_file_system(s3_bucket_arn, sync_role_arn)
+    _relocate_legacy_session_prefix(s3_bucket_name)
     file_system_id = file_system["file_system_id"]
     file_system_arn = file_system.get("file_system_arn") or (
         f"arn:aws:s3files:{region}:{account_id}:file-system/{file_system_id}"

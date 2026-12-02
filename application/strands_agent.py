@@ -788,7 +788,7 @@ async def _streamable_http_with_auth(
     *,
     terminate_on_close: bool = True,
 ):
-    """Streamable HTTP MCP with SigV4 auth (e.g. gateway-websearch).
+    """Streamable HTTP MCP with SigV4 auth (e.g. managed-agent).
 
     Auth and httpx client are created inside the MCP background thread so
     ECS task role credentials resolve in the same thread that sends requests.

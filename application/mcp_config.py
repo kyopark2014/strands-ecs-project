@@ -47,7 +47,7 @@ def get_websearch_gateway_url() -> str | None:
     if configured_url:
         return configured_url
 
-    gateway_name = config.get("agentcore_websearch_gateway_name", "gateway-websearch")
+    gateway_name = config.get("agentcore_websearch_gateway_name", "managed-agent")
     gateway_region = config.get("agentcore_websearch_gateway_region", "us-east-1")
     return get_agentcore_gateway_mcp_url(gateway_name, gateway_region)
 
@@ -140,13 +140,13 @@ def load_config(mcp_type):
         if not gateway_url:
             logger.info(
                 "AgentCore gateway websearch MCP skipped: "
-                "gateway-websearch not found in us-west-2."
+                "managed-agent not found in us-west-2."
             )
             return {}
         gateway_region = config.get("agentcore_websearch_gateway_region", "us-east-1")
         return {
             "mcpServers": {
-                "gateway-websearch": {
+                "managed-agent": {
                     "type": "streamable_http",
                     "url": gateway_url,
                     "auth_type": "aws_sigv4",

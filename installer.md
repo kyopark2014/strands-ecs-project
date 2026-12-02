@@ -52,7 +52,7 @@ git_name = "strands-ecs-project"
 
 # AgentCore Web Search Gateway
 AGENTCORE_GATEWAY_REGION = "us-west-2"
-AGENTCORE_WEBSEARCH_GATEWAY_NAME = "gateway-websearch"
+AGENTCORE_WEBSEARCH_GATEWAY_NAME = "managed-agent"
 AGENTCORE_WEBSEARCH_TARGET_NAME = "websearch"
 
 # 자동 생성되는 변수
@@ -98,7 +98,7 @@ custom_header_value = f"{project_name}_12dab15e4s31"
 | `role-ecs-task-for-{project_name}-{region}` | ECS 태스크 (Bedrock, S3, Secrets Manager, **S3 Files mount** 등) |
 | `role-ecs-execution-for-{project_name}-{region}` | ECS 실행 (ECR pull, CloudWatch Logs) |
 | `role-agentcore-memory-for-{project_name}-{region}` | AgentCore Memory |
-| `role-agentcore-gateway-websearch-for-{project_name}` | AgentCore Web Search Gateway (`us-east-1`) |
+| `role-agentcore-managed-agent-for-{project_name}` | AgentCore Web Search Gateway (`us-east-1`) |
 | `role-s3files-sync-for-{project_name}` | S3 Files ↔ S3 bucket 동기화 |
 
 > `create_lambda_role()`, `create_opensearch_collection()` 등 레거시 함수는 코드에 남아 있으나 `main()`에서 호출되지 않습니다.
@@ -112,7 +112,7 @@ custom_header_value = f"{project_name}_12dab15e4s31"
 ### 4. AgentCore Web Search Gateway
 
 - **리전**: `us-west-2` (`AGENTCORE_GATEWAY_REGION`)
-- **게이트웨이**: `gateway-websearch`
+- **게이트웨이**: `managed-agent`
 - MCP `websearch` 도구용 Gateway URL이 `application/config.json`에 기록
 
 ### 5. S3 Vectors (벡터 스토어)
@@ -316,7 +316,7 @@ Summary:
   S3 Vector Bucket / Index ARN: ...
   Knowledge Base ID: ...
   AgentCore Memory ID: ...
-  AgentCore Web Search Gateway: gateway-websearch (...)
+  AgentCore Web Search Gateway: managed-agent (...)
   S3 Files Access Point: arn:aws:s3files:...
   ECS Session Mount Path: /mnt/workspace
 ================================================================
